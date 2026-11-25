@@ -1,0 +1,12 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+input/*
+uploads/*
+output/*
+temp/*
+!input/.gitkeep
+!uploads/.gitkeep
+!output/.gitkeep
+!temp/.gitkeep
