@@ -68,6 +68,8 @@ As proporções aceitas são `9:16`, `16:9`, `1:1`, `4:5` e `custom`. Omita `max
 
 Cada linha usa `p` como projeto de exemplo. Os identificadores completos estão no retorno dos comandos. Registre a confirmação real do usuário a partir da conversa.
 
+Para ambos os gates, somente uma mensagem explícita do usuário depois de apresentar o plano ou preview correspondente autoriza a chamada. Passe a frase do usuário literalmente em `--confirmation`; não use texto criado pelo assistente, aprovação anterior ao artefato, silêncio ou resposta ambígua. A CLI valida o ID e que a confirmação não esteja vazia, mas não autentica o usuário nem comprova a origem do texto.
+
 ```text
 python app.py --project p ingest uploads/depoimento.mp4
 python app.py --project p ingest uploads/demonstracao.mp4
