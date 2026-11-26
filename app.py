@@ -26,13 +26,18 @@ def parser():
     ingest.add_argument("--language", default=os.getenv("WHISPER_LANGUAGE"))
     for name in ("brief", "plan", "revise"):
         sub = commands.add_parser(name)
-        sub.add_argument("file")
+        sub.add_argument("file", help="JSON com base_plan_id, base_version e operations para revisar cortes e legendas."
+                         if name == "revise" else None)
         if name == "revise":
             sub.add_argument("--feedback", required=True)
     for name in ("approve-plan", "approve-preview"):
         sub = commands.add_parser(name)
         sub.add_argument("id")
         sub.add_argument("--confirmation", required=True)
+    export = commands.add_parser("export-premiere")
+    export.add_argument("--plan-id")
+    export_xml = commands.add_parser("export-xml")
+    export_xml.add_argument("--plan-id")
     render = commands.add_parser("render-preview")
     render.add_argument("--correction", choices=("safe-text",))
     render.add_argument("--finding")
@@ -64,6 +69,8 @@ def perform(args):
             "render-preview": lambda: project.preview(args.correction, args.finding),
             "release-preview": lambda: project.release(args.id, args.visual, args.sync, args.effects),
             "approve-preview": lambda: project.approve_preview(args.id, args.confirmation),
+            "export-premiere": lambda: project.export_premiere(args.plan_id),
+            "export-xml": lambda: project.export_xml(args.plan_id),
             "render-final": lambda: project.master(),
         }
         result = actions[name]()

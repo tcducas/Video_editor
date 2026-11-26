@@ -64,6 +64,30 @@ As proporções aceitas são `9:16`, `16:9`, `1:1`, `4:5` e `custom`. Omita `max
 - `allow_black: true` aceita telas pretas somente quando fizerem parte do plano aprovado. O relatório ainda lista os intervalos.
 - A EDL compilada em `edit_plan.json` inclui detalhes de mídia, fontes, aprovação por hash da versão e referências aos manuais. Use o JSON de intenção para propor mudanças. O executor usa o plano registrado no estado, com verificação dos originais antes e depois de renderizar.
 
+## Revisar cortes e legendas
+
+O schema 3 grava `clip_id` por ocorrência, `audio_segments` com a fonte de áudio efetivamente usada e `caption_events` com o texto, as âncoras da transcrição e os tempos na saída. `status` mostra os IDs, a versão vigente e os avisos da timeline. O SQLite guarda a versão oficial. Uma publicação JSON interrompida é retomada na próxima abertura do projeto.
+
+Para editar cortes ou legendas, passe a `revise` um objeto com `base_plan_id`, `base_version` e `operations`. Use os valores vigentes retornados por `status`.
+
+```json
+{
+  "base_plan_id": "<plan_id vigente>",
+  "base_version": 3,
+  "operations": [
+    {"op": "replace", "path": "/caption_events/<caption_id>/text", "value": "Olá, mundo!"},
+    {"op": "replace", "path": "/caption_events/<caption_id>/start_offset", "value": -0.05},
+    {"op": "replace", "path": "/caption_events/<caption_id>/suppressed", "value": false},
+    {"op": "move", "path": "/clips/<clip_id>", "before_clip_id": null}
+  ]
+}
+```
+
+- Para cortes, use `/clips/<clip_id>/<campo>` para editar, `remove` em `/clips/<clip_id>` para excluir e `add` em `/clips/-` para acrescentar um trecho. `move` aceita o ID de destino em `before_clip_id`, ou `null` para mover ao fim. Ao enviar um novo draft completo via `plan`, inclua os IDs dos cortes que devem preservar a identidade.
+- Para legendas, `start_offset` e `end_offset` são ajustes independentes, em segundos, em relação ao início e ao fim naturais da fala projetada. `suppressed: true` oculta o evento. Em `dynamic`, uma alteração com o mesmo número de termos reusa os tempos por posição. Se a quantidade mudar, o evento aparece como frase.
+- Uma edição cuja fala permaneça inteira e na mesma ordem é remapeada. Se o trecho editado ficar incompleto, o evento é guardado com `status: needs_review` e a fala restante pode receber uma legenda automática. Se a fala sair da sequência, o evento fica `detached`. Ambos os estados ficam fora do render. Gráficos mantêm o tempo absoluto e recebem aviso se a imagem sob eles mudar. Se ultrapassarem a duração, ajuste ou remova o intervalo na mesma revisão.
+- Os planos aprovados dos schemas 1 e 2 mantêm sua revisão e render legados. Uma revisão efetiva os recompila como schema 3 e reabre a aprovação. As listas legadas de operações continuam aceitas para outros campos, como gráficos.
+
 ## Comandos
 
 Cada linha usa `p` como projeto de exemplo. Os identificadores completos estão no retorno dos comandos. Registre a confirmação real do usuário a partir da conversa.
@@ -83,6 +107,7 @@ python app.py --project p render-preview
 python app.py --project p release-preview PREVIEW_ID --visual "observação concreta de imagem" --sync "observação concreta de sincronismo" --effects "observação concreta dos efeitos"
 python app.py --project p approve-preview PREVIEW_ID --confirmation "confirmação explícita do preview"
 python app.py --project p render-final
+python app.py --project p export-premiere --plan-id PLAN_ID
 ```
 
 `render-preview` retorna um candidato e amostras para a inspeção interna. `release-preview` publica o arquivo inspecionado. A ferramenta registra a aprovação informada no terminal. Cabe ao Codex registrar apenas autorizações vindas do usuário. Um ajuste técnico de tamanho de texto pode ser executado com `render-preview --correction safe-text --finding "descrição do problema observado"`. Para ajustes editoriais use `revise temp/p/revisao.json --feedback "pedido do usuário"`. Exemplo de revisão pontual com caminhos JSON Pointer, que reabre a aprovação do plano e mantém as demais decisões:

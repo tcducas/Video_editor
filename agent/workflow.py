@@ -3,14 +3,19 @@ import re
 import shutil
 import sqlite3
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent.planning import catalog, checked_plan, patch_draft, text, validate_brief
-from core.common import ROOT, EditError, canonical_digest, digest, ff, require, run, write
+from agent.planning import (
+    catalog, check_fields, checked_plan, flag_graphics, identify_clips, patch_draft, text, validate_brief,
+)
+from core.common import ROOT, EditError, canonical_digest, digest, ff, read, require, run, write
 from core.media import analyze_media
 from editor.inspection import inspect_output
+from editor.premiere import export_premiere_xml
 from editor.render import run_ffmpeg_pipeline
+from editor.subtitles import audio_segments, compile_events
 from editor.titles import write_ass
 
 
@@ -47,16 +52,48 @@ class Project:
         try:
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS workflow (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS pending_plans (version INTEGER PRIMARY KEY, data TEXT)")
             record = db.execute("SELECT data FROM workflow WHERE id=1").fetchone()
             self.state = json.loads(record[0]) if record else {
                 "sources": {}, "brief": None, "version": 0, "stage": "ingestao", "history": [],
             }
+            self.publish_plans(db, self.state)
+            self.pending_plans = []
             yield self
             db.execute("INSERT OR REPLACE INTO workflow VALUES (1, ?)",
                        (json.dumps(self.state, ensure_ascii=False, allow_nan=False),))
+            db.executemany("INSERT INTO pending_plans VALUES (?, ?)", (
+                (item["version"], json.dumps(item, ensure_ascii=False, allow_nan=False))
+                for item in self.pending_plans
+            ))
             db.commit()
+            if self.pending_plans:
+                # Read the committed state under the lock again. Another session may have advanced it.
+                db.execute("BEGIN IMMEDIATE")
+                record = db.execute("SELECT data FROM workflow WHERE id=1").fetchone()
+                try:
+                    self.publish_plans(db, json.loads(record[0]))
+                except OSError as exc:
+                    raise EditError(f"Plano salvo no SQLite. A publicação será retomada ao abrir o projeto. {exc}") from exc
+                db.commit()
         finally:
             db.close()
+
+    def publish_plans(self, db, state):
+        for version, data in db.execute("SELECT version, data FROM pending_plans ORDER BY version"):
+            write(self.output / f"edit_plan_v{version}.json", json.loads(data))
+        if "plan" in state:
+            version = state["version"]
+            exported = {"version": version, "plan_id": state["plan_id"], **state["plan"]}
+            for name in (f"edit_plan_v{version}.json", "edit_plan.json"):
+                path = self.output / name
+                try:
+                    current = read(path)
+                except (FileNotFoundError, ValueError):
+                    current = None
+                if current != exported:
+                    write(path, exported)
+        db.execute("DELETE FROM pending_plans")
 
     def event(self, name, **details):
         self.state["history"].append({"event": name, "time": now(), **details})
@@ -120,9 +157,31 @@ class Project:
             entry["still"] = relative(frame)
         return result
 
-    def plan(self, draft, revision=None):
+    def plan(self, draft, revision=None, *, caption_base=None, edited_timings=()):
         require(self.state["brief"], "Registre primeiro o briefing.")
+        require(isinstance(draft, dict), "O plano precisa ser um objeto JSON.")
+        draft = deepcopy(draft)
+        previous = self.state.get("draft")
+        if previous and revision is None:
+            unchanged_clips = [{k: v for k, v in clip.items() if k != "clip_id"} for clip in previous["clips"]]
+            if draft.get("clips") == unchanged_clips:
+                draft["clips"] = deepcopy(previous["clips"])
+            if draft == previous and self.state["plan"]["schema"] < 3:
+                self.verify_sources(self.state["plan"])
+                return self.summary()
+            if draft.get("clips") == previous["clips"]:
+                draft["clips"] = self.identified_draft()["clips"]
+        identify_clips(draft)
         plan = checked_plan(draft, self.state["brief"], self.state["sources"])
+        base = caption_base if caption_base is not None else self.timeline_base()
+        plan["audio_segments"] = audio_segments(plan)
+        if plan["captions"] != "off" and (base is None or base["captions"] == "off"):
+            require(any(plan["sources"][segment["source"]]["transcription"]["words"]
+                        for segment in plan["audio_segments"]),
+                    "Não há texto transcrito nos trechos com áudio para gerar legendas.")
+        plan["caption_events"] = compile_events(plan, base, edited_timings)
+        if base:
+            flag_graphics(plan, draft, base, previous)
         self.verify_sources(plan)
         if canonical_digest(plan) == self.state.get("plan_id"):
             return self.summary()
@@ -131,27 +190,66 @@ class Project:
         self.invalidate("aguarda_aprovacao_plano")
         self.state.update(plan=plan, draft=draft, plan_id=plan_id, version=version, attempts=0, safe_text=False)
         exported = {"version": version, "plan_id": plan_id, **plan}
-        write(self.output / f"edit_plan_v{version}.json", exported)
-        write(self.output / "edit_plan.json", exported)
+        self.pending_plans.append(exported)
         self.event("plano", version=version, plan_id=plan_id, revision=revision)
         return self.summary()
 
-    def revise(self, operations, feedback):
+    def revise(self, revision, feedback):
         require("draft" in self.state, "Crie o plano antes de revisar.")
-        old = json.loads(json.dumps(self.state["draft"]))
-        return self.plan(patch_draft(old, operations), revision=text(feedback, "o feedback"))
+        versioned = isinstance(revision, dict)
+        operations = revision
+        if versioned:
+            check_fields(revision, "base_plan_id base_version operations", "revisão")
+            require(revision.get("base_plan_id") == self.state["plan_id"]
+                    and type(revision.get("base_version")) is int
+                    and revision["base_version"] == self.state["version"],
+                    "A versão-base da revisão está desatualizada. Consulte o plano vigente.")
+            operations = revision.get("operations")
+        old = self.identified_draft()
+        base = deepcopy(self.timeline_base())
+        captions = {event["caption_id"]: event for event in base["caption_events"]}
+        edited_timings = set()
+        patch_draft(old, operations, versioned=versioned, captions=captions, edited_timings=edited_timings)
+        return self.plan(old, revision=text(feedback, "o feedback"),
+                         caption_base=base, edited_timings=edited_timings)
+
+    def identified_draft(self):
+        return identify_clips(deepcopy(self.state["draft"]), self.state["plan_id"])
+
+    def timeline_base(self):
+        plan = self.state.get("plan")
+        if plan is None or "caption_events" in plan:
+            return plan
+        clips = [{**clip, "clip_id": item["clip_id"]}
+                 for clip, item in zip(plan["clips"], self.identified_draft()["clips"])]
+        base = {**plan, "clips": clips}
+        base["audio_segments"] = audio_segments(base)
+        base["caption_events"] = compile_events(base)
+        return base
 
     def summary(self):
         plan = self.state["plan"]
+        timeline = self.timeline_base()
         return {
             "plan_id": self.state["plan_id"], "version": self.state["version"], "stage": self.state["stage"],
             "style": plan["style"]["label"], "proposal": plan["proposal"], "duration": plan["duration"],
             "resolution": [plan["width"], plan["height"]], "fps": plan["fps"],
             "cuts": [
-                {k: entry[k] for k in ("source", "src_start_frame", "src_end_frame", "out_start_frame",
+                {k: entry[k] for k in ("clip_id", "source", "src_start_frame", "src_end_frame", "out_start_frame",
                                        "audio", "audio_start_frame", "fit", "zoom", "color")}
-                for entry in plan["clips"]
+                for entry in timeline["clips"]
             ], "captions": plan["captions"], "caption_color": plan.get("caption_color"),
+            "caption_events": timeline["caption_events"],
+            "timeline_warnings": [
+                {"caption_id": event["caption_id"], "reason": (
+                    "A legenda editada precisa de revisão após os cortes." if event["status"] == "needs_review"
+                    else "A fala saiu da sequência; a edição da legenda foi preservada."
+                )}
+                for event in timeline["caption_events"] if event["status"] != "active"
+            ] + [
+                {"graphic_index": index, "reason": "O elemento gráfico cobre um trecho diferente da sequência."}
+                for index, graphic in enumerate(plan["graphics"]) if graphic.get("needs_review")
+            ],
             "voice_processing": plan.get("voice_processing"), "music": plan["music"], "graphics": plan["graphics"],
             "manuals": list(plan["manuals"]), "plan_file": relative(self.output / "edit_plan.json"),
         }
@@ -264,6 +362,12 @@ class Project:
         self.state["stage"] = "preview_aprovado"
         self.event("gate2", **self.state["gate2"])
         return self.state["gate2"]
+
+    def export_premiere(self, plan_id=None):
+        return export_premiere_xml(self, plan_id)
+
+    def export_xml(self, plan_id=None):
+        return self.export_premiere(plan_id)
 
     def master(self):
         require(self.state["stage"] == "preview_aprovado", "Antes do master, obtenha a aprovação do preview.")

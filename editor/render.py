@@ -3,7 +3,7 @@ import math
 import re
 from fractions import Fraction
 
-from core.common import ROOT, ff, require
+from core.common import ROOT, EditError, ff, require
 from editor.titles import write_ass
 
 
@@ -148,12 +148,17 @@ def assembly(plan, work, preview, attempt):
     script.write_text(";\n".join(graph), encoding="utf-8")
     video = work / "encoded.mp4"
     audio = work / "mix.wav"
-    ff("-v", "error", "-filter_complex_threads", 1 if attempt else 2, *inputs,
-       "-filter_complex_script", script.name, "-map", "[vout]",
-       "-fps_mode", "passthrough", "-c:v", "libx264", "-profile:v", "high",
-       "-crf", 23 if preview else 18, "-preset", "veryfast" if preview else "slow",
-       "-pix_fmt", "yuv420p", "-threads", 2,
-       video.name, "-map", "[aout]", "-c:a", "pcm_f32le", audio.name, cwd=work)
+    arguments = ("-v", "error", "-filter_complex_threads", 1 if attempt else 2, *inputs)
+    outputs = ("-map", "[vout]", "-fps_mode", "passthrough", "-c:v", "libx264", "-profile:v", "high",
+               "-crf", 23 if preview else 18, "-preset", "veryfast" if preview else "slow",
+               "-pix_fmt", "yuv420p", "-threads", 2,
+               video.name, "-map", "[aout]", "-c:a", "pcm_f32le", audio.name)
+    try:
+        ff(*arguments, "-/filter_complex", script.name, *outputs, cwd=work)
+    except EditError as exc:
+        if "Unrecognized option '/filter_complex'" not in str(exc):
+            raise
+        ff(*arguments, "-filter_complex_script", script.name, *outputs, cwd=work)
     return video, audio, samples
 
 

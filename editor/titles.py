@@ -1,6 +1,8 @@
 import textwrap
 from fractions import Fraction
 
+from editor.subtitles import audio_segments, compile_events
+
 
 def stamp(seconds):
     centiseconds = max(0, round(seconds * 100))
@@ -14,37 +16,13 @@ def safe_text(value):
     return value.translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝"}))
 
 
-def caption_events(plan, fps):
-    events = []
-    for clip in plan["clips"]:
-        if clip["audio"] is None:
-            continue
-        words = plan["sources"][clip["audio"]]["transcription"]["words"]
-        start = float(clip["audio_start_frame"] / fps)
-        length = float(clip["frame_count"] / fps)
-        offset = float(clip["out_start_frame"] / fps) - start
-        for word in words:
-            first, last = max(word["start"], start), min(word["end"], start + length)
-            if last > first:
-                if events and events[-1][2] == word["text"] and abs(events[-1][1] - (first + offset)) < 0.003:
-                    events[-1][1] = last + offset
-                else:
-                    events.append([first + offset, last + offset, word["text"]])
-    return events
-
-
-def captions_grouped(events, limit):
-    chunk = []
-    for word in events:
-        if chunk and (
-            len(chunk) >= limit or word[0] - chunk[-1][1] > .38
-            or word[1] - chunk[0][0] > 2.8 or chunk[-1][2].endswith((".", "?", "!"))
-        ):
-            yield chunk
-            chunk = []
-        chunk.append(word)
-    if chunk:
-        yield chunk
+def events_for_render(plan):
+    if "caption_events" in plan:
+        return plan["caption_events"]
+    clips = [{**clip, "clip_id": clip.get("clip_id", str(index))} for index, clip in enumerate(plan["clips"])]
+    legacy = {**plan, "clips": clips}
+    legacy["audio_segments"] = audio_segments(legacy)
+    return compile_events(legacy, legacy=True)
 
 
 def write_ass(plan, path):
@@ -86,13 +64,17 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
             samples.append((start + end) / 2)
 
     if plan["captions"] != "off":
-        dynamic = plan["captions"] == "dynamic"
-        for chunk in captions_grouped(caption_events(plan, fps), 4 if dynamic else 7):
-            start, end = chunk[0][0], chunk[-1][1]
+        for event in events_for_render(plan):
+            if event["suppressed"] or event["status"] != "active":
+                continue
+            start, end = event["start"], event["end"]
+            chunk = event["words"]
+            original = [word["text"] for word in chunk]
+            tokens = original if event["text"] == " ".join(original) else event["text"].split()
             position = rf"{{\an2\pos({x},{caption_y})}}"
-            if dynamic:
+            if plan["captions"] == "dynamic" and len(tokens) == len(chunk):
                 # Keep word positions stable while changing only the active word's color.
-                words = [safe_text(item[2]) for item in chunk]
+                words = [safe_text(token) for token in tokens]
                 breaks = set()
                 used = 0
                 for index, word in enumerate(words):
@@ -100,8 +82,11 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
                         breaks.add(index)
                         used = 0
                     used += len(word) + bool(used)
-                for active, (first, _, _) in enumerate(chunk):
-                    until = chunk[active + 1][0] if active + 1 < len(chunk) else end
+                for active, word in enumerate(chunk):
+                    first = start if active == 0 else max(start, word["start"])
+                    until = min(end, chunk[active + 1]["start"]) if active + 1 < len(chunk) else end
+                    if first >= until:
+                        continue
                     highlighted = words.copy()
                     highlighted[active] = rf"{{\1c&H{highlight}&}}{words[active]}{{\1c&HFFFFFF&}}"
                     content = "".join(
@@ -110,7 +95,7 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
                     )
                     add(0, first, until, "Caption", position + content)
             else:
-                content = r"\N".join(textwrap.wrap(" ".join(safe_text(item[2]) for item in chunk), max_chars))
+                content = r"\N".join(textwrap.wrap(safe_text(event["text"]), max_chars))
                 add(0, start, end, "Caption", position + content)
 
     for graphic in plan["graphics"]:

@@ -1,88 +1,149 @@
 # Regras de roteamento das Skills
 
-Este documento define como selecionar as mesmas nove Skills documentadas em [SKILL_CATALOG.md](./SKILL_CATALOG.md). O roteamento escolhe orientação editorial; não instala, carrega nem habilita funcionalidades no executor.
+Este documento seleciona orientação editorial para o modelo único de edição descrito em [AGENTS.md](../../AGENTS.md). O usuário dirige a edição; a IA atua como copiloto. Roteamento não cria modos ou motores de edição, não instala recursos e não amplia os contratos do executor.
 
-## 1. Roteamento rápido
+## 1. Princípios universais
 
-Escolha pela operação que o usuário realmente pediu, não apenas pelo tema do vídeo, plataforma ou palavras como “dinâmico” e “viral”.
+1. Selecione pela operação editorial necessária, não por palavra-chave, tema, plataforma, formato de entrega ou nome de um programa.
+2. Preserve um único plano estruturado como fonte das decisões editoriais. Não mantenha planos divergentes para MP4 e para um destino profissional.
+3. Preserve as mídias originais e, dentro dos campos suportados, as referências à fonte, intervalos de origem e saída, sequência, áudio, legendas e elementos visuais. Reutilize ingestões válidas e revise somente o que mudou.
+4. Distinga decisões editoriais de meio de entrega. Premiere, XML, SRT/VTT, plugin UXP e interface própria não são Skills nem critérios de seleção. Não prometa esses recursos sem implementação e validação.
+5. Antes de converter uma recomendação de Skill em operação, confira o formato e os campos aceitos pelo executor. Se algo não for suportado, informe a limitação e não simule um artefato editável.
+6. Preserve os Gates existentes. Alterações do plano devem voltar à aprovação do Gate 1; alterações manuais feitas fora do executor não são sincronizadas automaticamente.
 
-| Necessidade confirmada no pedido ou no material | Skill |
-|---|---|
-| Toda edição de vídeo com áudio: avaliar se a fala e o som captado permanecem claros e contínuos nos cortes escolhidos | `skill_audio_master` (padrão) |
-| A edição depende do conteúdo ou tempo de uma fala, de localizar uma menção, transcrever ou sincronizar legendas | `skill_transcription` |
-| Selecionar ou reorganizar cenas, criar progressão narrativa ou preservar contexto ao condensar uma história | `skill_storytelling` |
-| Criar títulos, identificações, chamadas, elementos na tela, legendas estilizadas ou inserção de produto | `skill_motion_graphics` |
-| O entregável é curto e precisa ser adaptado em duração, ritmo ou enquadramento para consumo móvel | `skill_shortform` |
-| O objetivo é promover produto, serviço ou marca, comunicar benefício, evidência, oferta ou chamada para ação | `skill_commercial` |
-| O material é entrevista, documentário, episódio ou narrativa longa que exige organização por blocos e continuidade | `skill_longform_doc` |
-| Corrigir cor ou avaliar um tratamento/efeito visual solicitado | `skill_color_vfx` |
-| O usuário pede uma abertura no momento decisivo, seguida de retorno ao início da ação e reconstrução até o desfecho | `skill_viral_cuts` |
+### Artefatos e editabilidade: limite atual
 
-Se nenhuma necessidade editorial específica estiver presente, não selecione Skills adicionais por padrão; `skill_audio_master` é a exceção padrão para avaliar o som dos cortes em toda edição de vídeo com áudio. Vídeo bruto longo não implica automaticamente `skill_longform_doc`.
+O executor mantém briefing, intenção/draft, estado e EDL JSON interna em `edit_plan.json`. A EDL registra clipes, fontes e seus intervalos, posições de saída, áudio por trecho, configuração de legendas, gráficos de texto suportados e evidências das fontes. `revise` aceita operações JSON Pointer `add`, `replace` e `remove` no draft, valida novamente o plano e invalida aprovações e candidatos anteriores. Ingestões e originais permanecem preservados; não é necessário refazer uma ingestão válida para cada revisão.
 
-A etapa de áudio prioriza a fala e o som original do vídeo. Cada corte de imagem também é uma decisão de áudio: alinhar/editar o som ao trecho selecionado e conferir a clareza da emenda. Áudio contínuo sobre outra imagem (por exemplo, uma cobertura/B-roll) deve ser uma escolha intencional e planejada. Acionar a Skill significa avaliar e preservar a qualidade, não aplicar processamento automaticamente. Limpeza, ganho, compressão, ducking ou mixagem só são feitos quando necessários e suportados.
+Isso não equivale a uma timeline externa editável. O renderer gera MP4 e grava as legendas em ASS no vídeo; o plano aceita `captions: off|phrases|dynamic`, mas não expõe eventos de legenda com texto e tempos editáveis manualmente, nem correção textual de transcrição pelo contrato atual. `graphics` registra texto nos campos aceitos, mas não aceita imagens ou logotipos como sobreposição. A CLI não exporta projeto nativo de Premiere, XML, SRT/VTT, não importa correções de um NLE e não disponibiliza interface própria. Não declare esses formatos ou comportamentos compatíveis sem implementação e teste reais.
 
-Música de fundo é uma ramificação opcional: não a adicionar nem presumir. Só considerar uma trilha se o usuário a solicitar/aprovar e houver fonte apropriada com autorização registrada. Se o vídeo não tiver áudio em uma situação excepcional, registrar essa condição sem inventar ou acrescentar som.
+O objetivo de editabilidade significa preservar e revisar o projeto estruturado que existe hoje, além de registrar claramente as lacunas para um destino externo. Não significa que a EDL JSON possa ser aberta diretamente no Premiere.
 
-## 2. Desempate entre Skills próximas
+## 2. Identificadores e disponibilidade
 
-- **Shortform × cortes virais:** use `skill_shortform` para adaptar uma entrega curta; use `skill_viral_cuts` somente para a estrutura específica de antecipar um clímax real e retornar à ação. Podem ser combinadas quando ambas as necessidades existirem.
-- **Storytelling × longform documental:** use `skill_storytelling` para decisão narrativa em qualquer duração; use `skill_longform_doc` para montagem documental/entrevista ou estrutura extensa. Combine-as se a edição também exigir reorganização narrativa.
-- **Transcription × motion graphics:** use `skill_transcription` quando for preciso saber o que foi dito ou quando; use `skill_motion_graphics` quando a tarefa for decidir o elemento visual. Combine-as para legendas ou inserções sincronizadas a falas.
-- **Commercial × motion graphics:** use `skill_commercial` para intenção persuasiva e conteúdo da mensagem; use `skill_motion_graphics` para execução visual dos elementos. Combine quando o vídeo comercial precisar de textos ou gráficos.
-- **Commercial × shortform:** a intenção promocional seleciona `skill_commercial`; o formato curto seleciona `skill_shortform`. O formato, sozinho, não torna o conteúdo comercial.
-- **Color/VFX × estilo:** `skill_color_vfx` é acionada por necessidade explícita de correção ou efeito visual, não apenas por uma direção estética nominal.
-- **Audio × demais Skills:** `skill_audio_master` é a avaliação sonora padrão para vídeo com áudio. Tratamento ou mixagem continuam condicionais; a presença de música não é requisito para acionar a Skill.
+Os identificadores de pasta abaixo são os nomes editoriais usados neste documento. Os quatro manuais de referência não são argumentos válidos de `load-skill`.
 
-## 3. Combinações usuais (condicionais)
-
-Estas combinações são possibilidades, não pacotes obrigatórios:
-
-- Depoimento curto com legendas: `skill_shortform` + `skill_transcription`; acrescente `skill_motion_graphics` se houver direção visual específica para legendas/títulos.
-- Anúncio vertical com chamada e música a tratar: `skill_commercial` + `skill_shortform` + `skill_motion_graphics` + `skill_audio_master`; a trilha permanece opcional e depende de aprovação, fonte e autorização.
-- Entrevista documental reorganizada em versão curta: `skill_longform_doc` + `skill_storytelling` + `skill_shortform`; acrescente transcrição se seleção/localização de falas depender dela.
-- Abertura no clímax de uma ação curta: `skill_viral_cuts` + `skill_storytelling`; acrescente `skill_shortform` se o entregável também for adaptação para formato curto.
-- Correção visual em qualquer formato: acrescente `skill_color_vfx` somente se a cor ou o efeito fizer parte da solicitação.
-
-Não force combinações quando as operações não forem necessárias. A lista não garante que todo recurso sugerido por uma Skill esteja implementado.
-
-## 4. Disponibilidade no executor
-
-O executor atual registra somente cinco identificadores em `MANUALS`. Para esses, o manual completo pode ser lido com `python app.py load-skill <identificador>`:
-
-| Skill selecionada | Identificador aceito |
-|---|---|
-| Shortform | `skill_shortform` |
-| Longform documental | `skill_longform_doc` |
-| Cor e VFX | `skill_color_vfx` |
-| Áudio e masterização | `skill_audio_master` |
-| Motion graphics | `skill_motion_graphics` |
-
-Os quatro manuais abaixo existem, mas não estão registrados em `MANUALS`. Podem orientar decisões editoriais com base nos arquivos existentes; **não** invoque `load-skill` para eles:
-
-| Skill selecionada | Pasta do manual | Situação |
+| Skill | Identificador do executor (`MANUALS`) | Disponibilidade |
 |---|---|---|
-| Transcrição e legendas | `skill_transcription` | Referência editorial; não carregável pelo executor |
-| Storytelling | `skill_storytelling` | Referência editorial; não carregável pelo executor |
-| Comercial | `skill_commercial` | Referência editorial; não carregável pelo executor |
-| Cortes virais | `skill_viral_cuts` | Referência editorial; não carregável pelo executor |
+| Áudio e masterização | `skill_audio_master` | Carregável |
+| Transcrição e legendas | `skill_transcription` | Referência editorial; não carregável |
+| Storytelling | `skill_storytelling` | Referência editorial; não carregável |
+| Motion graphics | `skill_motion_graphics` | Carregável |
+| Shortform | `skill_shortform` | Carregável |
+| Comercial | `skill_commercial` | Referência editorial; não carregável |
+| Longform documental | `skill_longform_doc` | Carregável |
+| Cor e VFX | `skill_color_vfx` | Carregável |
+| Cortes virais | `skill_viral_cuts` | Referência editorial; não carregável |
 
-`skill_news` permanece fora do MVP e não é uma das nove Skills com manual neste catálogo.
+O executor permite `load-skill` somente para `skill_shortform`, `skill_longform_doc`, `skill_color_vfx`, `skill_audio_master` e `skill_motion_graphics`. Leia essas Skills pelo comando quando forem pertinentes. Consulte os manuais de Transcrição, Storytelling, Comercial e Cortes virais diretamente como referência; não tente carregá-los por `load-skill` nem confunda consulta editorial com capacidade implementada.
 
-## 5. Procedimento de roteamento
+`skill_news` permanece fora do MVP e não integra a lista das nove Skills.
 
-1. Extraia o objetivo, formato final, técnicas explicitamente solicitadas e dependências do material. Não pergunte novamente por informação já fornecida ou que possa ser verificada com segurança.
-2. Selecione apenas as Skills cuja condição da tabela de roteamento esteja satisfeita. Registre internamente uma justificativa curta por Skill selecionada.
-3. Antes de aplicar recomendações, consulte o manual completo para cada Skill carregável selecionada. Para as demais, consulte apenas o arquivo existente; não alegue que foram carregadas pelo executor.
-4. Verifique a implementação real antes de transformar uma recomendação em plano. Consulte `README.md`, `docs/edit-plan.md` e o código; o manual, sozinho, não prova suporte técnico.
-5. Se o recurso não estiver implementado, informe a limitação e proponha alternativa compatível. Peça decisão apenas se a alternativa alterar significativamente o resultado esperado.
-6. Se recomendações divergirem, preserve o objetivo e as restrições aprovadas pelo usuário. Não invente conteúdo, clímax, benefícios, evidências, referências ou preferências.
+## 3. Regras de seleção
 
-## 6. Exemplos de não roteamento
+| Necessidade confirmada | Skill e critério |
+|---|---|
+| Toda edição de vídeo com áudio | `skill_audio_master` por padrão: avaliar inteligibilidade, som captado e emendas. Isso não significa adicionar música ou processar o áudio automaticamente. |
+| Localizar, conferir ou selecionar fala; identificar erros ou repetições faladas; transcrever; legendar; sincronizar ou corrigir texto/tempo de fala | `skill_transcription`. A fala e seu tempo devem ser confirmados no áudio; transcrição automática é índice, não prova. |
+| Reorganizar cenas/blocos, selecionar momentos, criar progressão ou gancho, condensar história ou preservar contexto narrativo | `skill_storytelling`. Não a selecione para todo corte técnico. |
+| Entrevista/documentário/episódio ou montagem narrativa extensa por blocos, com continuidade ou B-roll | `skill_longform_doc`. A duração do arquivo, sozinha, não basta. Combine com Storytelling somente se também houver decisão narrativa ampla. |
+| Adaptação efetiva para vídeo curto/móvel: duração, ritmo ou enquadramento para Reels, Shorts, TikTok ou recorte independente | `skill_shortform`. O nome da plataforma, isoladamente, não basta se não houver decisão de adaptação curta. |
+| Anúncio, demonstração comercial, vídeo de marca, benefício, evidência, oferta ou chamada para ação | `skill_commercial`. Não a selecione para conteúdo sem intenção promocional. |
+| Decisão visual de título, lower third, chamada, apresentação de produto, estilização de legenda, animação ou hierarquia de elementos | `skill_motion_graphics`. Legendas simples sem escolha visual usam Transcrição, não Motion Graphics. |
+| Correção visual de luminosidade, contraste, saturação, gama, continuidade de cor ou avaliação de efeito solicitado | `skill_color_vfx`. Confirme o suporte antes de propor o efeito. |
+| Abrir deliberadamente no clímax/momento decisivo, voltar ao começo da ação e reconstruir até o desfecho | `skill_viral_cuts`. Exige clímax real e contexto; combine com Storytelling se a progressão/contexto exigir decisões narrativas mais amplas. |
 
-- “Deixe mais interessante” ou “mais viral”, sem pedido de estrutura de clímax: não aciona automaticamente `skill_viral_cuts`.
-- Uma fonte curta cujo resultado final não seja shortform: não aciona automaticamente `skill_shortform`.
-- Vídeo de produto sem objetivo promocional: não aciona automaticamente `skill_commercial`.
-- Vídeo longo sem entrevista, documentário ou narrativa extensa: não aciona automaticamente `skill_longform_doc`.
-- Mudança apenas de cortes de imagem em vídeo com áudio ainda aciona a avaliação padrão de `skill_audio_master`, pois cada emenda precisa preservar a clareza e a continuidade do som. Isso não obriga a adicionar música nem a processar o áudio.
-- Solicitação narrativa sem tratamento visual: não aciona `skill_color_vfx` nem `skill_motion_graphics`.
+### Decupagem inteligente
+
+Quando o pedido envolver remoção ou redução de erros, falas repetidas, hesitações ou pausas:
+
+- Selecione `skill_transcription` para localizar o conteúdo e os timestamps das falas e confirmar palavras no áudio.
+- Selecione `skill_audio_master` em toda edição de vídeo com áudio para avaliar emendas, continuidade e inteligibilidade.
+- Acrescente `skill_storytelling` somente se houver reorganização narrativa ou se for preciso preservar contexto entre blocos.
+- Diferencie silêncio dispensável, ruído/room tone, respiração e pausa expressiva. Não corte automaticamente todas as respirações nem trate toda pausa como erro.
+- Preserve sentido, ressalvas, fonemas e naturalidade. Marque casos incertos para revisão do usuário.
+- Mantenha no plano suportado a referência à fonte e os intervalos de origem/saída para que os pontos de corte possam ser localizados e ajustados. O executor não guarda uma justificativa editorial individual arbitrária em cada corte; não prometa metadados que o schema não aceite.
+
+### Legendagem e sincronização
+
+Quando a tarefa envolver transcrição, legendas, palavras, pontuação ou sincronização, selecione `skill_transcription`. Acrescente `skill_motion_graphics` somente se houver escolha de apresentação visual — por exemplo, estilo, animação, tipografia ou posição; `dynamic` é realce de palavra e não implica animações personalizadas.
+
+Mapeie as falas para a timeline resultante depois de ordenar e cortar os clipes. Preserve os tempos de origem e calcule os tempos de saída usando a sequência e a fonte de áudio efetivamente ouvida. Reconfira a sincronia após cada revisão que deslocar clipes ou áudio.
+
+Não confunda:
+
+- **Legenda gravada no MP4:** o renderer atual cria ASS e aplica as legendas ao vídeo.
+- **Configuração preservada no plano:** `captions`, cor e evidências de transcrição disponíveis no plano.
+- **Legenda editável por evento:** texto e intervalos ajustáveis como itens independentes no destino — não oferecido pelo contrato atual.
+
+Não afirme que o texto reconhecido pode ser corrigido no plano atual: `captions` só aceita `off`, `phrases` e `dynamic`; o renderer usa as palavras transcritas. Se correção textual ou pontuação específica for requisito, sinalize que o executor não oferece essa edição estruturada e não apresente o resultado como corrigido/editável.
+
+## 4. Combinações condicionais e critérios mantidos
+
+- **Áudio × qualquer Skill:** áudio é a avaliação padrão em toda edição de vídeo com áudio. Limpeza, ganho, compressão, ducking e mixagem são condicionais; a presença de música não é requisito.
+- **Transcrição × Motion Graphics:** combine para legenda estilizada, animação, texto ou inserção sincronizada à fala. Transcrição decide texto/tempo; Motion Graphics decide a apresentação visual.
+- **Transcrição × Storytelling/Longform:** use Transcrição para confirmar fala e localização; a Skill narrativa decide a seleção, a ordem e o contexto. Remapeie legendas depois da montagem.
+- **Shortform × Cortes virais:** use `skill_shortform` para adaptar uma entrega curta/móvel; use `skill_viral_cuts` somente para a estrutura específica de abertura no clímax e retorno à ação. Combine quando as duas necessidades estiverem presentes.
+- **Storytelling × Longform documental:** Storytelling trata a progressão narrativa; Longform Doc trata montagem documental/entrevista extensa por blocos. Combine se ambas forem necessárias.
+- **Commercial × Motion Graphics:** Comercial decide mensagem e evidência; Motion Graphics decide execução visual dos elementos. Combine apenas se houver ambas as necessidades.
+- **Commercial × Shortform:** finalidade promocional seleciona Comercial; formato curto efetivamente adaptado seleciona Shortform. Não inferir um pelo outro.
+- **Color/VFX × estilo:** a Skill exige necessidade de correção ou efeito visual, não apenas uma direção estética nominal.
+- **Storytelling:** não acione para correções puramente técnicas, legendagem simples ou cortes sem impacto narrativo.
+- **Longform Doc:** não acione apenas porque a fonte é longa.
+- **Transcription:** não acione para cor, música sem diálogo ou inserção visual com horário já definido que não dependa de fala.
+- **Motion Graphics:** não acione para legendagem simples com estilo já definido, nem por haver texto falado.
+- **Viral Cuts:** não acione por “mais interessante”, “dinâmico” ou “viral” sem o pedido de estrutura de clímax/retorno.
+- Não adicione música por padrão. Use fonte apropriada e autorização registrada quando a trilha for solicitada/aprovada.
+
+## 5. Exemplos obrigatórios
+
+Em todos os casos, mantenha o plano estruturado e as fontes originais. “Excluídas” significa não selecionar sem uma necessidade adicional explicitada; não impede ativação condicional indicada no caso. Para vídeo com áudio, a avaliação de `skill_audio_master` permanece padrão.
+
+| Caso | Selecionadas | Excluídas, salvo necessidade adicional | Editabilidade e limites a preservar |
+|---|---|---|---|
+| **1. Decupagem simples com remoção de erros** | `skill_transcription` + `skill_audio_master` (se a fonte tiver áudio) | `skill_storytelling`, salvo reorganização/contexto entre blocos; `skill_longform_doc` salvo entrevista/doc extenso; `skill_motion_graphics`, `skill_shortform`, `skill_commercial`, `skill_color_vfx`, `skill_viral_cuts` sem seus gatilhos próprios | Conservar fonte e intervalos de origem, cortes de entrada/saída e áudio no plano; distinguir erro confirmado de pausa expressiva/respiração. Apresentar os cortes incertos para aprovação. Não prometer uma lista editável de erros ou transcrição corrigida fora dos campos atuais. |
+| **2. Decupagem de entrevista** | `skill_longform_doc` + `skill_transcription` se seleção depender das falas + `skill_audio_master` (se houver áudio) | `skill_storytelling` salvo reorganização narrativa/contextual; `skill_shortform` só para adaptação curta; demais Skills sem gatilho específico | Preservar fonte, tempos de origem, ordem dos blocos, áudio escolhido e contexto necessário no plano. O schema guarda sequência/clipes e áudio; não presume metadados livres por fala ou projeto nativo de NLE. |
+| **3. Legendas simples** | `skill_transcription` + `skill_audio_master` quando integra uma edição de vídeo com áudio | `skill_motion_graphics` se o estilo já estiver definido e não houver decisão visual; `skill_storytelling`, `skill_shortform`, `skill_commercial`, `skill_longform_doc`, `skill_color_vfx`, `skill_viral_cuts` sem necessidade própria | Mapear legenda à fonte de áudio e à saída após cortes. O executor grava ASS no MP4; preserva configuração/transcrição disponível no plano, mas não expõe eventos de legenda independentes para correção manual. Não tratar a legenda gravada como editável. |
+| **4. Legendas animadas/estilizadas** | `skill_transcription` + `skill_motion_graphics` + `skill_audio_master` quando houver áudio | `skill_shortform` só se houver adaptação curta; as demais sem gatilho próprio | Preservar tempos e configuração aceitos. O executor suporta `phrases`/`dynamic`, cor e alguns gráficos de texto com `none`/`fade`; `dynamic` destaca palavras e não é animação customizada. Não prometer animação complexa ou legenda de evento editável. |
+| **5. Correção de pontuação** | `skill_transcription` + `skill_audio_master` se fizer parte da edição de vídeo com áudio | `skill_motion_graphics` sem alteração de aparência; Skills narrativas, de plataforma e cor sem suas necessidades específicas | Conferir pontuação contra fala e preservar referência temporal. O contrato atual não aceita texto corrigido por evento nem revisão manual do transcript no draft; sinalizar a limitação e não declarar pontuação corrigida no artefato renderizado sem suporte. |
+| **6. Cortes virais com abertura no clímax** | `skill_viral_cuts` + `skill_audio_master` se houver áudio; `skill_transcription` se falas determinarem o gancho/cortes; `skill_storytelling` se contexto/progressão exigir reorganização ampla | `skill_shortform` salvo adaptação para consumo curto/móvel; `skill_motion_graphics` sem títulos/sinalização; `skill_commercial` e `skill_color_vfx` sem objetivo próprio | Registrar fonte e intervalos do clímax, retorno e desfecho; preservar ocorrência da fala e mapear seus tempos de saída. Não inventar clímax, contexto ou efeito. |
+| **7. Edição comercial** | `skill_commercial` + `skill_audio_master` se houver áudio; `skill_transcription` se falas/menções forem usadas como evidência; `skill_motion_graphics` se houver texto/apresentação visual; `skill_shortform` se a peça for adaptada como curta | `skill_longform_doc`, `skill_viral_cuts`, `skill_color_vfx` e `skill_storytelling` sem respectivos gatilhos | Preservar clipes, fontes, intervalos, textos/gráficos nos campos aceitos e evidência para as afirmações. Não inventar benefícios. Imagens sobrepostas e chamada comercial continuam sujeitas ao suporte e à aprovação. |
+| **8. Entrega profissional no Premiere** | Nenhuma Skill é acionada apenas por escolher Premiere. Se a edição envolver fala/cortes/áudio, aplique as Skills correspondentes acima, inclusive `skill_audio_master` como avaliação padrão de vídeo com áudio | Todas as Skills sem necessidade editorial concreta; não adicionar uma Skill para “exportar Premiere”, integração, XML, SRT ou plugin | Preservar EDL JSON interna, fontes e decisões no plano único. O executor não exporta projeto Premiere ou XML, não gera SRT e não importa correções externas. Informar que transferência editável compatível ainda precisa ser desenvolvida e validada. |
+| **9. Revisão manual de um corte ou legenda** | Para corte de fala: `skill_transcription` + `skill_audio_master` se houver áudio; `skill_storytelling` só se a revisão alterar narrativa/contexto. Para legenda: `skill_transcription`; acrescente `skill_motion_graphics` se a revisão alterar estilo/posição | Skills não relacionadas ao elemento revisado; `skill_longform_doc` apenas se houver decisão documental por blocos; Shortform/Commercial/Color/Viral apenas se seus gatilhos forem atingidos | No agente, preservar ingestões válidas, alterar o draft via `revise` dentro do schema e manter intervalos/fonte. Alteração feita manualmente num NLE não é lida nem sincronizada de volta. Texto de legenda não pode ser editado pelo contrato atual; não prometer correção externa refletida no plano. |
+
+## 6. Contrato de carregamento e divergências conhecidas
+
+`agent/planning.py` declara em `MANUALS` somente cinco identificadores: `skill_shortform`, `skill_longform_doc`, `skill_color_vfx`, `skill_audio_master` e `skill_motion_graphics`. Os demais quatro manuais existem, mas `load-skill` rejeita `skill_transcription`, `skill_storytelling`, `skill_commercial` e `skill_viral_cuts`. Consulte-os diretamente como referência editorial; não tente carregá-los na CLI.
+
+O planejador chama `load_skill` para o manual associado ao estilo, acrescenta áudio por padrão, cor quando há parâmetros de cor e Motion Graphics para gráficos ou legendas `dynamic`. Isso não equivale ao roteamento editorial completo deste documento: o executor não registra automaticamente Transcription para legendas/decupagem, nem Storytelling, Commercial ou Viral Cuts. Não altere o código nem afirme que os manuais de referência foram carregados.
+
+Contratos relevantes:
+
+- `brief` exige `objective`, `deliverable`, `platform`, `audience`, `pace` e `aspect`; não acrescente campos não aceitos.
+- `plan` compila a intenção validada em `output/<projeto>/edit_plan.json`. Intervalos de fonte são convertidos em frames de saída; clipes mantêm ordem e referência de áudio. Legendas aceitam somente `off`, `phrases` ou `dynamic`.
+- `graphics` aceita texto, tempos de saída, posição `top|middle|lower` e movimento `none|fade`; não representa arquivos de imagem/logotipo.
+- `revise` aceita `add`, `replace` e `remove` por JSON Pointer no draft; revalida o plano e invalida aprovações/candidatos anteriores.
+- `approve-plan`, `render-preview`, `release-preview`, `approve-preview` e `render-final` são os comandos de aprovação e entrega MP4 atuais. Não há comando de exportação para NLE.
+
+Antes de declarar editabilidade, verifique o arquivo real produzido e a compatibilidade no destino. Não confunda existência de transcrição, EDL JSON ou ASS intermediário do render com uma sequência editável importável.
+
+## 7. Procedimento de roteamento
+
+1. Identifique operação editorial, evidência necessária, presença de áudio e resultado desejado. Plataforma ou destino de software, por si só, não seleciona Skills.
+2. Aplique os critérios da tabela e registre uma justificativa breve para cada Skill selecionada e para combinações condicionais.
+3. Consulte o manual completo: `load-skill` apenas para os cinco nomes registrados; leitura direta para as quatro Skills de referência.
+4. Verifique a implementação em `README.md`, `docs/edit-plan.md` e no executor antes de transformar uma recomendação em promessa.
+5. Preserve o plano único, mídia original, intervalos e decisões não afetadas. Ao revisar no executor, use `revise` quando o campo for aceito; atualize Gates conforme o workflow.
+6. Se a saída editável esperada não existir ou não for compatível, explique a pendência sem simular exportação, integração ou sincronização.
+7. Se recomendações divergirem, prevalecem objetivo aprovado, sentido/contexto e evidência real. Não invente fala, pausa, erro, clímax, benefício ou preferência.
+
+## 8. Exemplos que não acionam Skills por associação de palavras
+
+- “Deixe mais interessante” ou “mais viral”, sem estrutura de clímax/retorno: não seleciona automaticamente `skill_viral_cuts`.
+- Uma fonte curta cujo destino não seja uma adaptação curta/móvel: não seleciona automaticamente `skill_shortform`.
+- Vídeo de produto sem objetivo promocional: não seleciona automaticamente `skill_commercial`.
+- Vídeo longo sem entrevista, documentário ou narrativa por blocos: não seleciona automaticamente `skill_longform_doc`.
+- Mudança de corte em vídeo com áudio: mantém avaliação de `skill_audio_master`, mas não adiciona automaticamente música, limpeza ou mixagem.
+- “Quero legenda” com estilo simples definido: seleciona `skill_transcription`, não `skill_motion_graphics` só porque há texto na tela.
+- “Estilo cinematográfico” sem pedido de correção ou efeito de cor: não seleciona automaticamente `skill_color_vfx`.
+- Pedido de Premiere ou “arquivo profissional” sem uma operação editorial específica: não seleciona Skill de integração, não existente; esclarece a limitação do executor.

@@ -42,6 +42,12 @@ Suporta cortes em frames, vídeo com ou sem áudio, fontes múltiplas, planos de
 
 LUTs, estabilização, chroma key, transformação HDR para SDR, tracking e motion graphics complexos têm orientação nos manuais e exigem implementação e teste específicos antes de entrar no plano. Esta versão produz um MP4 e uma EDL JSON interna.
 
+Com o plano aprovado, `python app.py --project <projeto> export-premiere --plan-id <plan_id>` produz
+`premiere_v<N>.xml`, `premiere_v<N>.srt` e `premiere_v<N>.report.json`. O XML é a variante
+Final Cut Pro XML 1.10/xmeml versão 5, montada para interoperabilidade com Adobe Premiere. A
+importação editável no Premiere não é presumida: a Etapa 6 exige validação externa. O exportador
+usa o plano schema 3 vigente, preserva os arquivos originais e rejeita IDs desatualizados.
+
 Veja [a referência da EDL](docs/edit-plan.md) para executar ou adaptar o pipeline. Valide a instalação com `python -m unittest discover -s tests -v`, disponível com FFmpeg/FFprobe no PATH. Os testes usam mídia sintética e não baixam modelos.
 
 Referências técnicas [Codex AGENTS.md](https://developers.openai.com/codex/guides/agents-md), [filtros do FFmpeg](https://ffmpeg.org/ffmpeg-filters.html) e [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper).

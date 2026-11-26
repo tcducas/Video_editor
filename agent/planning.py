@@ -1,6 +1,7 @@
 import math
 import re
 from fractions import Fraction
+from uuid import uuid4
 
 from core.common import ROOT, canonical_digest, digest, read, require
 
@@ -67,6 +68,29 @@ def check_fields(obj, allowed, label):
     require(not unknown, f"Campos sem implementação em {label}: {', '.join(sorted(unknown))}.")
 
 
+def identify_clips(draft, legacy_plan_id=None):
+    clips = draft.get("clips")
+    require(isinstance(clips, list) and clips, "Informe os trechos na ordem da timeline.")
+    occurrences = {}
+    ids = set()
+    for clip in clips:
+        require(isinstance(clip, dict), "Cada trecho precisa ser um objeto JSON.")
+        if "clip_id" not in clip:
+            if legacy_plan_id:
+                signature = canonical_digest(clip)
+                occurrence = occurrences.get(signature, 0)
+                occurrences[signature] = occurrence + 1
+                clip["clip_id"] = canonical_digest([legacy_plan_id, signature, occurrence])[:32]
+            else:
+                clip["clip_id"] = uuid4().hex
+        clip_id = clip["clip_id"]
+        require(isinstance(clip_id, str) and re.fullmatch(r"[a-f0-9]{32}", clip_id),
+                "Identificador de corte inválido.")
+        require(clip_id not in ids, "Identificador de corte duplicado.")
+        ids.add(clip_id)
+    return draft
+
+
 def checked_plan(draft, brief, sources):
     check_fields(draft, "style proposal width height fps clips captions caption_color graphics music allow_black voice_processing", "plano")
     style = draft.get("style")
@@ -86,7 +110,7 @@ def checked_plan(draft, brief, sources):
     cursor = 0
     require(isinstance(draft.get("clips"), list) and draft["clips"], "Informe os trechos na ordem da timeline.")
     for clip in draft["clips"]:
-        check_fields(clip, "source start end fit zoom anchor color audio audio_start audio_gain", "trecho")
+        check_fields(clip, "clip_id source start end fit zoom anchor color audio audio_start audio_gain", "trecho")
         source = sources.get(text(clip.get("source"), "a fonte visual"))
         require(source and source["video"], "Use um vídeo já analisado no campo source.")
         first, last = interval(clip, source["video"]["duration"], fps)
@@ -130,6 +154,7 @@ def checked_plan(draft, brief, sources):
                           "anchor": anchor, "color": color, "audio": None, "audio_start_frame": start_audio,
                           "audio_gain": gain, "audio_continuous_in": False})
         cursor += clip_frames
+        clips[-1]["clip_id"] = clip["clip_id"]
 
     for i, clip in enumerate(clips):
         clip["audio_continuous_out"] = i + 1 < len(clips) and clips[i + 1]["audio_continuous_in"]
@@ -154,15 +179,14 @@ def checked_plan(draft, brief, sources):
         caption_color = caption_color.lstrip("#").upper()
     voice_processing = draft.get("voice_processing", "off")
     require(voice_processing in ("off", "clean"), "Tratamento da voz aceito: off ou clean.")
-    if captions != "off":
-        require(any(clip["audio"] and sources[clip["audio"]]["transcription"]["words"] for clip in clips),
-                "Não há texto transcrito nos trechos com áudio para gerar legendas.")
-
     graphics = draft.get("graphics", [])
     require(isinstance(graphics, list), "graphics precisa ser uma lista de elementos.")
     overlays = []
     for item in graphics:
         check_fields(item, "start end text position motion", "elemento gráfico")
+        end = item.get("end")
+        require(type(end) not in (int, float) or end <= seconds,
+                f"O elemento gráfico «{item.get('text')}» ultrapassa a sequência. Ajuste ou remova seu intervalo.")
         first, last = interval(item, seconds, fps)
         position, motion = item.get("position", "top"), item.get("motion", "fade")
         require(position in ("top", "middle", "lower") and motion in ("none", "fade"),
@@ -197,7 +221,7 @@ def checked_plan(draft, brief, sources):
     if music:
         used.add(music["source"])
     return {
-        "schema": 1, "brief": brief, "style_id": style, "style": styles[style],
+        "schema": 3, "brief": brief, "style_id": style, "style": styles[style],
         "proposal": proposal, "fps": str(fps), "width": width, "height": height,
         "duration": seconds, "total_frames": cursor, "clips": clips, "captions": captions,
         "caption_color": caption_color, "voice_processing": voice_processing,
@@ -207,15 +231,86 @@ def checked_plan(draft, brief, sources):
     }
 
 
-def patch_draft(draft, operations):
+def graphic_coverage(plan, graphic):
+    fps = Fraction(plan["fps"])
+    coverage = []
+    for clip in plan["clips"]:
+        offset = clip["out_start_frame"]
+        first = max(offset, graphic["start_frame"])
+        last = min(offset + clip["frame_count"], graphic["end_frame"])
+        if first < last:
+            source = clip["src_start_frame"] - offset
+            coverage.append((clip["clip_id"], clip["source"], (source + first) / fps, (source + last) / fps))
+    return coverage
+
+
+def flag_graphics(plan, draft, previous, previous_draft):
+    old_graphics = {}
+    for item, graphic in zip(previous_draft.get("graphics", []), previous["graphics"]):
+        key = (item["start"], item["end"])
+        old_graphics.setdefault(key, []).append(graphic)
+    for item, graphic in zip(draft.get("graphics", []), plan["graphics"]):
+        matches = old_graphics.get((item["start"], item["end"]), [])
+        coverage = graphic_coverage(plan, graphic)
+        if any(old.get("needs_review") or graphic_coverage(previous, old) != coverage for old in matches):
+            graphic["needs_review"] = True
+
+
+def patch_draft(draft, operations, *, versioned=False, captions=None, edited_timings=None):
     require(isinstance(operations, list) and operations, "Informe uma lista de alterações.")
     for operation in operations:
-        check_fields(operation, "op path value", "alteração")
+        check_fields(operation, "op path value before_clip_id", "alteração")
         op = operation.get("op")
-        require(op in ("add", "replace", "remove"), "Operações aceitas: add, replace, remove.")
+        require(op in ("add", "replace", "remove", "move"), "Operação de revisão inválida.")
         path = text(operation.get("path"), "o caminho JSON Pointer")
         require(path.startswith("/"), "O caminho precisa começar com /.")
         parts = [part.replace("~1", "/").replace("~0", "~") for part in path.split("/")[1:]]
+        if parts[0] == "caption_events":
+            require(versioned, "Revisões de legendas exigem versão-base e caption_id.")
+            require(op in ("add", "replace") and len(parts) == 3 and parts[1] in captions,
+                    "Indique uma legenda existente e o campo a revisar.")
+            event = captions[parts[1]]
+            field = parts[2]
+            value = operation.get("value")
+            if field == "text":
+                value = text(value, "o texto da legenda")
+                require(not any(char in value for char in "\r\n\x00"), "Use texto em uma linha.")
+            elif field == "suppressed":
+                require(type(value) is bool, "suppressed precisa ser booleano.")
+            else:
+                require(field in ("start_offset", "end_offset"), "Campo de legenda não editável.")
+                value = number(value, -86400, 86400, "Deslocamento da legenda em segundos")
+                edited_timings.add(parts[1])
+            event[field] = value
+            continue
+        if parts[0] == "clips":
+            require(versioned, "Revisões de cortes exigem versão-base e identificação por clip_id.")
+            require(len(parts) >= 2, "Identifique o corte pelo clip_id.")
+            clips = draft["clips"]
+            if parts == ["clips", "-"] and op == "add":
+                value = operation.get("value")
+                require(isinstance(value, dict) and "clip_id" not in value,
+                        "Adicione o trecho sem clip_id; o executor gera o identificador.")
+                clips.append({"clip_id": uuid4().hex, **value})
+                continue
+            indices = {clip["clip_id"]: index for index, clip in enumerate(clips)}
+            require(parts[1] in indices, f"Corte desconhecido: {parts[1]}.")
+            index = indices[parts[1]]
+            if op == "move":
+                require(len(parts) == 2 and "before_clip_id" in operation,
+                        "Informe o corte e before_clip_id (null para mover ao fim).")
+                before = operation["before_clip_id"]
+                require(before is None or (isinstance(before, str) and before in indices),
+                        "Corte de destino desconhecido.")
+                if before != parts[1]:
+                    destination = len(clips) if before is None else indices[before]
+                    clips.insert(destination - (destination > index), clips.pop(index))
+                continue
+            require(len(parts) > 2 or op == "remove",
+                    "Para modificar um corte, indique o campo a alterar.")
+            require(len(parts) < 3 or parts[2] != "clip_id", "O clip_id é imutável.")
+            parts[1] = str(index)
+        require(op != "move", "A operação move é exclusiva para cortes.")
         node = draft
         for part in parts[:-1]:
             node = node[int(part)] if isinstance(node, list) else node[part]
