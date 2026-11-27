@@ -277,12 +277,28 @@ class WorkflowTests(unittest.TestCase):
             ])
             project.ingest(broll, "video", "small", None)
             project.brief(BRIEF)
+            report = project.decupagem(fps=draft["fps"])
+            self.assertEqual([item["source"] for item in report["sources"]], [source, broll])
+            self.assertEqual([item["fps"] for item in report["sources"]], ["30000/1001"] * 2)
+            self.assertEqual(report["sources"][1]["transcription_status"], "no_audio")
+            self.assertEqual(report["sources"][1]["phrases"], [])
+            bounds = report["sources"][0]["phrases"][0]["suggested_interval"]
+            draft["clips"][0].update(start=bounds["start"], end=bounds["end"])
             plan = project.plan(draft)
+            clip_id = plan["cuts"][0]["clip_id"]
+            plan = project.revise(self.revision(plan, {"op": "replace",
+                                  "path": f"/clips/{clip_id}/end", "value": .8}),
+                                  "Preservar a pausa no primeiro take")
             project.approve_plan(plan["plan_id"], "Plano aprovado para exportação XML")
             with self.assertRaisesRegex(EditError, "desatualizado"):
                 project.export_premiere("id-antigo")
             exported = project.export_premiere()
 
+        result = subprocess.run([
+            sys.executable, "-B", "app.py", "--project", self.name, "decupagem", "--source", source,
+        ], cwd=ROOT, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["sources"], report["sources"][:1])
         xml_path = ROOT / exported["xml_path"]
         srt_path = ROOT / exported["srt_path"]
         report = read(ROOT / exported["report_path"])
@@ -302,6 +318,8 @@ class WorkflowTests(unittest.TestCase):
         with sqlite3.connect(self.project.work / "state.sqlite3") as db:
             saved = json.loads(db.execute("SELECT data FROM workflow").fetchone()[0])
         self.assertEqual(saved["plan_id"], plan["plan_id"])
+        self.assertEqual(saved["gate1"]["id"], plan["plan_id"])
+        self.assertEqual(saved["draft"]["clips"][0]["end"], .8)
 
     def test_editable_timeline_acceptance(self):
         source = self.make_source(audio=True)
@@ -333,6 +351,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(corrected["caption_events"][0], {**first_cue, "text": "Olá, mundo!"})
         with Project(self.name).session() as project:
             self.assertEqual(project.summary(), corrected)
+            before = canonical_digest(project.state)
+            report = project.decupagem(source)
+            self.assertEqual(report["sources"][0]["fps"], "30000/1001")
+            self.assertEqual(canonical_digest(project.state), before)
             middle_id = first["cuts"][1]["clip_id"]
             revised = project.revise(self.revision(corrected, {"op": "remove", "path": f"/clips/{middle_id}"}),
                                      "Remover o segundo take")

@@ -20,6 +20,27 @@ As proporções aceitas são `9:16`, `16:9`, `1:1`, `4:5` e `custom`. Omita `max
 
 ## Intenção de edição
 
+Antes de montar ou revisar um plano com fala, consulte a decupagem das fontes já ingeridas.
+
+```text
+python app.py --project p decupagem --fps 30000/1001
+python app.py --project p decupagem --source uploads/depoimento.mp4 --pause-seconds 1.5
+```
+
+O relatório no terminal reúne frases aproximadas, possíveis tomadas repetidas ou incompletas,
+retomadas sinalizadas na fala, possíveis notas faladas e regiões com áudio sem palavras identificadas.
+Compare as sugestões com o briefing, a escuta e os frames. Palavras de baixa confiança, cortes sem
+margem segura e mudanças de sentido exigem revisão. A atividade de áudio pode ser fala, música ou ruído.
+A duração mínima para sinalizar pausas é de 1,2 s por padrão. Ajuste com `--pause-seconds` conforme
+o ritmo do briefing. Use `--suggest-opening` apenas se o objetivo justificar avaliar outra abertura.
+A opção destaca uma possível frase, mantendo a ordem das fontes e do plano.
+
+Para aproveitar um intervalo sugerido, use seus valores `start` e `end` com a fonte e o FPS
+informados no relatório. Sem `--fps`, vale o FPS do plano vigente ou o FPS médio de cada fonte
+antes do primeiro plano. Em uma montagem com várias fontes, passe o FPS comum da saída.
+Confirme as emendas ouvindo a mídia. Leve as decisões escolhidas ao draft ou às operações de
+`revise` por versão-base. Consultar a decupagem preserva o plano, as correções manuais e os gates.
+
 ```json
 {
   "style": "shortform-clean",

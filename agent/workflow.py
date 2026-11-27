@@ -5,8 +5,10 @@ import sqlite3
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
+from fractions import Fraction
 from pathlib import Path
 
+from agent.decupagem import analyze
 from agent.planning import (
     catalog, check_fields, checked_plan, flag_graphics, identify_clips, patch_draft, text, validate_brief,
 )
@@ -122,6 +124,21 @@ class Project:
         self.invalidate("planejamento" if self.state["brief"] else "briefing")
         self.event("ingestao", source=name, sha256=evidence["sha256"])
         return evidence
+
+    def decupagem(self, source=None, fps=None, pause_seconds=None, suggest_opening=False):
+        sources = [info for name, info in self.state["sources"].items()
+                   if info["video"] and (source is None or source == name)]
+        require(sources, "Informe uma fonte de vídeo já analisada.")
+        pause_seconds = 1.2 if pause_seconds is None else pause_seconds
+        require(0 < pause_seconds < float("inf"), "A duração mínima da pausa deve ser positiva e finita.")
+        fps = fps if fps is not None else self.state.get("plan", {}).get("fps")
+        reports = []
+        for info in sources:
+            self.source(info)
+            rate = Fraction(fps if fps is not None else info["video"]["fps_avg"])
+            require(12 <= rate <= 120, "Use uma taxa de saída de 12 a 120 fps.")
+            reports.append({"fps": str(rate), **analyze(info, rate, pause_seconds, suggest_opening)})
+        return {"pause_seconds": pause_seconds, "sources": reports}
 
     def brief(self, brief):
         require(any(source["video"] for source in self.state["sources"].values()), "Analise primeiro um vídeo.")

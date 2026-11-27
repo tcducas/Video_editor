@@ -1,6 +1,6 @@
 # Agente Editor
 
-Agente local de pós-produção para usar pelo Codex no VS Code. O Codex conduz briefing, escolhas criativas e revisão. O Python registra o estado e aplica as aprovações. FFmpeg e FFprobe montam e inspecionam o vídeo, Faster-Whisper transcreve a fala e OpenCV acrescenta amostras de movimento à análise visual.
+Agente local de pós-produção para usar por um motor como base uma IA no VS Code. Foi ultilazado o  Codex para conduzir  briefing, escolhas criativas e revisão. O Python registra o estado e aplica as aprovações. FFmpeg e FFprobe montam e inspecionam o vídeo, Faster-Whisper transcreve a fala e OpenCV acrescenta amostras de movimento à análise visual.
 
 ## Começar no Windows
 

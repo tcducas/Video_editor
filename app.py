@@ -15,6 +15,11 @@ def parser():
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor")
     commands.add_parser("status")
+    decupagem = commands.add_parser("decupagem", help="Sugere pontos de revisão editorial.")
+    decupagem.add_argument("--source", help="ID da fonte analisada. Por padrão, analisa todos os vídeos.")
+    decupagem.add_argument("--fps", help="FPS de saída. Por padrão, usa o plano vigente ou o FPS da fonte.")
+    decupagem.add_argument("--pause-seconds", type=float, help="Duração mínima de pausa para sinalizar.")
+    decupagem.add_argument("--suggest-opening", action="store_true", help="Procura uma abertura alternativa.")
     styles = commands.add_parser("styles")
     styles.add_argument("--source", help="Gera exemplos visuais usando uma fonte analisada.")
     skill = commands.add_parser("load-skill")
@@ -60,6 +65,8 @@ def perform(args):
     with Project(args.project).session() as project:
         actions = {
             "status": lambda: project.status(),
+            "decupagem": lambda: project.decupagem(args.source, args.fps, args.pause_seconds,
+                                                   args.suggest_opening),
             "styles": lambda: project.references(args.source),
             "ingest": lambda: project.ingest(args.file, args.role, args.model, args.language),
             "brief": lambda: project.brief(read(args.file)),
