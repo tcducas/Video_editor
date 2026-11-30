@@ -1,0 +1,29 @@
+{
+  "shortform-clean": {
+    "label": "Vertical direto",
+    "skill": "shortform",
+    "direction": "Gancho visual imediato, cortes de intenção e legendas curtas com destaque coral.",
+    "reference": "Depoimento, tutorial ou demonstração em Reels, TikTok e Shorts.",
+    "accent": "FF8A65",
+    "font": "Arial",
+    "caption_scale": 0.045
+  },
+  "documental": {
+    "label": "Documental",
+    "skill": "longform",
+    "direction": "Respiração entre ideias, J/L-cuts quando motivados e tipografia discreta.",
+    "reference": "Entrevista, depoimento longo ou narrativa no YouTube.",
+    "accent": "E7D6B2",
+    "font": "Georgia",
+    "caption_scale": 0.036
+  },
+  "editorial": {
+    "label": "Editorial de marca",
+    "skill": "motion",
+    "direction": "Títulos com hierarquia, legendas contidas e destaque verde-menta.",
+    "reference": "Apresentação de marca, portfólio ou vídeo institucional.",
+    "accent": "7BE0BF",
+    "font": "Arial",
+    "caption_scale": 0.040
+  }
+}
