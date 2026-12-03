@@ -94,6 +94,54 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(master["path"].split("/")[-1], "final.mp4")
             self.assertTrue((ROOT / master["path"]).is_file())
             self.assertEqual(project.status()["stage"], "entregue")
+            approved = json.loads(json.dumps(project.state))
+        roots = (self.project.work, self.project.output, self.uploads)
+        before = {path: digest(path) for root in roots for path in root.rglob("*") if path.is_file()}
+        with Project(self.name).session() as project:
+            report = project.decupagem(source)
+            self.assertEqual(report["sources"][0]["fps"], draft["fps"])
+            self.assertEqual(project.state, approved)
+        after = {path: digest(path) for root in roots for path in root.rglob("*") if path.is_file()}
+        self.assertEqual(after.keys(), before.keys(), "A consulta criou ou removeu artefatos.")
+        database = self.project.work / "state.sqlite3"
+        self.assertEqual({p: h for p, h in after.items() if p != database},
+                         {p: h for p, h in before.items() if p != database})
+        with sqlite3.connect(database) as db:
+            self.assertEqual(json.loads(db.execute("SELECT data FROM workflow").fetchone()[0]), approved)
+        self.assertEqual(digest(self.video), original)
+
+    def test_decupagem_reuses_default_stream_analysis_without_opencv_or_dialogue(self):
+        self.video = self.uploads / "Mídia com espaços.mp4"
+        ff("-v", "error",
+           "-f", "lavfi", "-i", "color=black:size=160x90:rate=30000/1001:duration=2",
+           "-f", "lavfi", "-i", "color=white:size=160x90:rate=30000/1001:duration=1",
+           "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2",
+           "-f", "lavfi", "-i", "sine=frequency=520:sample_rate=48000:duration=2",
+           "-filter_complex", "[0:v]trim=duration=1,setpts=PTS-STARTPTS[black];"
+                              "[black][1:v]concat=n=2:v=1:a=0[scene]",
+           "-map", "0:v", "-map", "[scene]", "-map", "2:a", "-map", "3:a",
+           "-disposition:v:0", "0", "-disposition:v:1", "default",
+           "-disposition:a:0", "0", "-disposition:a:1", "default",
+           "-c:v", "libx264", "-threads", 1, "-c:a", "aac", self.video)
+        source = self.video.relative_to(ROOT).as_posix()
+        original = digest(self.video)
+        with self.project.session() as project:
+            transcript = {"status": "ok", "model": "small", "language": "pt", "words": []}
+            with patch.dict(sys.modules, {"cv2": None}), patch("core.media.transcribe", return_value=transcript):
+                analysis = project.ingest(source, "video", "small", "pt")
+            self.assertEqual((analysis["video"]["index"], analysis["audio"]["index"]), (1, 3))
+            self.assertIsNone(analysis["visual"]["motion_samples"])
+            report, = project.decupagem(source, fps="30000/1001")["sources"]
+            self.assertEqual(report["phrases"], [])
+            scene = next(item for item in report["candidates"] if item["type"] == "mudanca_de_cena")
+            self.assertAlmostEqual(scene["anchor_time"], 1, delta=.06)
+            self.assertEqual(scene["confidence"]["level"], "medium")
+            self.assertIsNone(scene["suggested_interval"])
+            kinds = {item["type"] for item in scene["evidence"]}
+            self.assertEqual(kinds, {"scene_change_candidate", "audio_without_words", "frame_sample"})
+            for item in scene["evidence"]:
+                if item["type"] == "frame_sample":
+                    self.assertTrue((ROOT / item["observed"]["file"]).is_file())
         self.assertEqual(digest(self.video), original)
 
     def test_word_margin_and_render_dialogue(self):

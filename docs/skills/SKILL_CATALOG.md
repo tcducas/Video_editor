@@ -22,6 +22,7 @@ Este documento inventaria as Skills com manuais presentes no projeto, seus usos 
 | Longform documental | `skill-longform-doc` | `skill_longform_doc` | Entrevistas, documentários, episódios ou narrativas longas com montagem por blocos e imagens de apoio. | Preservar autoria, contexto e continuidade; não selecionar somente pela duração elevada do bruto. | Sim |
 | Cor e VFX | `skill-color-vfx` | `skill_color_vfx` | Correção de luminosidade, contraste, saturação, gama, continuidade visual ou avaliação de efeitos. | Planejar somente operações suportadas; LUTs, estabilização, chroma key, HDR e composição exigem implementação e teste específicos. | Sim |
 | Cortes virais | `skill-viral-cuts` | `skill_viral_cuts` | Quando se pede abrir no momento decisivo, voltar ao início da ação e reconstruir até o desfecho. | Exige um clímax real e contexto suficiente; nunca inventar nem distorcer a sequência. Integração editorial comum: storytelling e shortform. | Não |
+| Decupagem e continuidade | `skill-decupagem-continuidade` | `skill_decupagem_continuidade` | Selecionar tomadas ou conferir emendas com evidência de fala, áudio ou imagem. | Referência transversal para revisar candidatos, preservar falas e ações e registrar incertezas antes de propor uma montagem. | Não |
 
 ## Seleção recomendada
 

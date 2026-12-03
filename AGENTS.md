@@ -175,7 +175,7 @@ Identifique as operações necessárias com base no briefing e no material.
 
 Selecione apenas as Skills relevantes.
 
-Para uma das cinco Skills registradas em `MANUALS`, leia o manual completo com `load-skill` e confirme a disponibilidade real do arquivo. Não tente carregar por esse comando nenhuma das quatro Skills sem registro no executor.
+Para uma das cinco Skills registradas em `MANUALS`, leia o manual completo com `load-skill` e confirme a disponibilidade real do arquivo. Consulte diretamente os manuais das Skills de referência.
 
 Combine várias Skills quando necessário.
 
@@ -352,14 +352,13 @@ O executor possui `MANUALS` com somente cinco identificadores carregáveis:
 - Pasta/`MANUALS`: `skill_audio_master`; YAML: `skill-audio-master`.
 - Pasta/`MANUALS`: `skill_motion_graphics`; YAML: `skill-motion-graphics`.
 
-Existem mais quatro Skills no diretório, mas o executor não as registra em `MANUALS` nem aceita seus nomes em `load-skill`:
+Os seguintes manuais são referências editoriais consultadas diretamente:
 
 - Pasta/YAML: `skill_transcription` / `skill-transcription`.
 - Pasta/YAML: `skill_storytelling` / `skill-storytelling`.
 - Pasta/YAML: `skill_commercial` / `skill-commercial`.
 - Pasta/YAML: `skill_viral_cuts` / `skill-viral-cuts`.
-
-Não invoque `load-skill` para esses quatro identificadores. Use seus arquivos somente como referência editorial já existente, sem declarar recursos não implementados pelo motor.
+- Pasta/YAML: `skill_decupagem_continuidade` / `skill-decupagem-continuidade`. Consulte para selecionar tomadas e conferir a continuidade de emendas, inclusive sem fala.
 
 Consulte os registros reais do executor e preserve os identificadores exigidos pela implementação.
 
@@ -590,3 +589,9 @@ Para a entrega MP4 pelo executor, também são exigidos:
 - O usuário receber o arquivo final.
 
 **O agente deve reduzir o trabalho manual do usuário sem reduzir o controle dele sobre o resultado.**
+
+## 10. Memória do projeto
+
+- Consulte [Memory.md](./Memory.md) no início de tarefas de implementação ou revisão. Use somente as orientações pertinentes ao escopo e confirme-as contra o pedido, o código atual e os testes.
+- Após corrigir um problema reproduzido e validar a correção, registre em `Memory.md` a causa confirmada, a prevenção, o comportamento que deve ser preservado e o teste de regressão.
+- Não registre hipóteses como fatos, segredos ou detalhes transitórios. A memória complementa as instruções; não substitui evidências nem autoriza alterar o resultado desejado pelo usuário.

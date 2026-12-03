@@ -3,6 +3,7 @@
 import math
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from fractions import Fraction
 from itertools import pairwise
 
@@ -13,6 +14,20 @@ from core.common import EditError
 RETAKE_CUES = {"pera", "de novo", "vou repetir", "vou falar de novo", "quer dizer"}
 NOTE_START = {"nota de edicao", "nota edicao"}
 NOTE_END = {"fim da nota", "fim de nota", "fim nota"}
+REVIEW_MARGIN = .5
+EDITORIAL_REASONS = {
+    "trecho_de_fala": "Avaliar a frase como unidade de montagem.",
+    "possivel_repeticao": "Comparar as tomadas e preservar repetições expressivas.",
+    "possivel_tomada_incompleta": "Comparar a completude das tomadas antes de escolher.",
+    "possivel_correcao": "Conferir qual versão preserva o sentido em contexto.",
+    "nota_de_edicao": "Conferir se a fala é uma instrução de montagem e onde termina.",
+    "pausa_longa": "Avaliar se a duração da pausa cumpre uma função na cena.",
+    "lacuna_entre_frases": "Escutar a lacuna entre as falas antes de considerar uma redução.",
+    "audio_sem_palavras": "Identificar o som e sua função na passagem.",
+    "avaliar_abertura": "Avaliar se a frase funciona como abertura com contexto suficiente.",
+    "mudanca_de_cena": "Inspecionar a passagem como possível borda de montagem.",
+    "silencio": "Conferir se a espera, ação ou reação durante o silêncio deve ser preservada.",
+}
 
 
 def tokens(text):
@@ -37,7 +52,10 @@ def phrases(words):
 
 
 def safe_interval(source, phrase, fps):
-    duration = Fraction(str(min(source["video"]["duration"], source["audio"]["duration"])))
+    audio = source.get("audio") or {}
+    if audio.get("duration") is None:
+        return None
+    duration = Fraction(str(min(source["video"]["duration"], audio["duration"])))
     first = max(0, math.floor((Fraction(str(phrase["start"])) - Fraction(8, 100)) * fps))
     last = min(math.floor(duration * fps),
                math.ceil((Fraction(str(phrase["end"])) + Fraction(12, 100)) * fps))
@@ -83,9 +101,169 @@ def complete_candidate(phrase):
             and phrase["text"].endswith((".", "!", "?")) and not phrase["text"].endswith("..."))
 
 
+def evidence_index(entries):
+    """Index source intervals while retaining their original references."""
+    entries.sort(key=lambda entry: entry[0])
+    starts = []
+    ends = []
+    furthest = -math.inf
+    for start, end, _ in entries:
+        starts.append(start)
+        furthest = max(furthest, end)
+        ends.append(furthest)
+    return entries, starts, ends
+
+
+def nearby_evidence(index, start, end):
+    entries, starts, ends = index
+    first = bisect_left(ends, start - REVIEW_MARGIN)
+    last = bisect_right(starts, end + REVIEW_MARGIN)
+    matches = (entry for entry in entries[first:last] if entry[1] >= start - REVIEW_MARGIN)
+    nearest = sorted(matches, key=lambda entry: min(
+        max(entry[0] - boundary, boundary - entry[1], 0) for boundary in (start, end)
+    ))[:2]
+    return [observation for _, _, observation in nearest]
+
+
+def finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def observed_signals(source, findings, silences, peaks):
+    visual = source.get("visual") or {}
+    activity_windows = {item["start"]: item["end"] for item in findings
+                        if item["type"] == "audio_sem_palavras"}
+    groups = {kind: [] for kind in ("scene_change_candidate", "frame_sample", "motion_sample",
+                                    "silence", "audio_without_words")}
+    for index, time in enumerate(visual.get("scene_candidates") or []):
+        if not finite_number(time) or not 0 <= time < source["video"]["duration"]:
+            continue
+        groups["scene_change_candidate"].append((time, time, {
+            "type": "scene_change_candidate", "observed": {"time": time},
+            "ref": f"visual.scene_candidates[{index}]",
+        }))
+    for field, kind in (("frames", "frame_sample"), ("motion_samples", "motion_sample")):
+        for index, sample in enumerate(visual.get(field) or []):
+            if not isinstance(sample, dict):
+                continue
+            time = sample.get("time")
+            if not finite_number(time) or not 0 <= time < source["video"]["duration"]:
+                continue
+            if field == "frames" and not (isinstance(sample.get("file"), str) and sample["file"].strip()):
+                continue
+            if field == "motion_samples" and not finite_number(sample.get("interframe_change")):
+                continue
+            groups[kind].append((time, time, {
+                "type": kind, "observed": sample, "ref": f"visual.{field}[{index}]",
+            }))
+    for index, silence in silences:
+        groups["silence"].append((silence["start"], silence["end"], {
+            "type": "silence", "observed": silence, "ref": f"audio.silences[{index}]",
+        }))
+    for index, peak in peaks:
+        start = peak["start"]
+        if start in activity_windows and peak.get("peak_dbfs") is not None and peak["peak_dbfs"] > -35:
+            end = activity_windows[start]
+            groups["audio_without_words"].append((start, end, {
+                "type": "audio_without_words", "observed": {**peak, "end": end},
+                "ref": f"audio.peaks_0_5s[{index}]",
+            }))
+    return {kind: evidence_index(entries) for kind, entries in groups.items()}
+
+
+def corroborates_scene(evidence, anchor):
+    scene_times = [item["observed"]["time"] for item in evidence
+                   if item["type"] == "scene_change_candidate"]
+    if anchor is not None:
+        scene_times = [anchor]
+    audio_spans = [item["observed"] for item in evidence
+                   if item["type"] in ("silence", "audio_without_words")]
+    return any(span["start"] - REVIEW_MARGIN <= time <= span["end"] + REVIEW_MARGIN
+               for time in scene_times for span in audio_spans)
+
+
+def cut_candidates(source, items, findings, pause_seconds, silences, peaks):
+    duration = source["video"]["duration"]
+    signals = observed_signals(source, findings, silences, peaks)
+    phrases_by_id = {item["id"]: item for item in items}
+    phrase_gaps = {(left["end"], right["start"]): [left, right] for left, right in pairwise(items)}
+    phrase_observations = {
+        item["id"]: {"type": "transcript_phrase", "observed": {
+            field: item[field] for field in ("start", "end", "text", "low_confidence")
+        }, "ref": f"phrases[{item['id'] - 1}]"} for item in items
+    }
+    phrase_index = evidence_index([(item["start"], item["end"], phrase_observations[item["id"]])
+                                   for item in items])
+    seeds = [{"type": "trecho_de_fala", "phrase_id": item["id"]} for item in items]
+    seeds.extend(item for item in findings if item["type"] != "conferir_frase")
+    seeds.extend({"type": "mudanca_de_cena", "start": time - REVIEW_MARGIN,
+                  "end": time + REVIEW_MARGIN, "anchor_time": time}
+                 for time, _, _ in signals["scene_change_candidate"][0])
+    if not items:
+        seeds.extend({"type": "silencio", "start": start, "end": end}
+                     for start, end, _ in signals["silence"][0] if end - start >= pause_seconds)
+
+    for seed in seeds:
+        kind = seed["type"]
+        ids = seed.get("phrase_ids", [])
+        if "phrase_id" in seed:
+            ids = [seed["phrase_id"]]
+        related = [phrases_by_id[identifier] for identifier in ids]
+        if kind in ("pausa_longa", "lacuna_entre_frases"):
+            related = phrase_gaps[(seed["start"], seed["end"])].copy()
+        if seed.get("cue_phrase_id") is not None:
+            related.append(phrases_by_id[seed["cue_phrase_id"]])
+        start = seed["start"] if "start" in seed else min(item["start"] for item in related)
+        end = seed.get("end") if "start" in seed else max(item["end"] for item in related)
+        start = max(0, start)
+        end = min(duration, end) if end is not None else None
+        if start >= duration or (end is not None and end <= start):
+            continue
+
+        evidence = [phrase_observations[item["id"]] for item in related]
+        anchor = seed.get("anchor_time")
+        if anchor is not None:
+            evidence.extend(nearby_evidence(phrase_index, anchor, anchor))
+        window = (anchor, anchor) if anchor is not None else (start, end if end is not None else start)
+        for index in signals.values():
+            evidence.extend(nearby_evidence(index, *window))
+
+        bounds = related[0]["suggested_interval"] if kind in ("trecho_de_fala", "avaliar_abertura") else None
+        review = ["Inspecionar a imagem e, quando houver áudio, escutar antes e depois da emenda.",
+                  "Preservar gesto, ação, reação e contexto necessários à passagem."]
+        if not bounds:
+            review.append("Confirmar as bordas na grade de saída antes de aplicar o trecho.")
+        if anchor is not None and any(
+            item["observed"]["start"] <= anchor < item["observed"]["end"]
+            for item in evidence if item["type"] == "transcript_phrase"
+        ):
+            review.append("A âncora visual coincide com uma frase. Conferir as palavras e a continuidade do áudio.")
+        if any(item["observed"].get("low_confidence") for item in evidence
+               if item["type"] == "transcript_phrase"):
+            confidence = {"level": "low", "reason": "A transcrição inclui palavras de baixa confiança."}
+            review.append("Conferir no original as palavras e o sentido da fala.")
+        elif kind == "trecho_de_fala" and bounds is None:
+            confidence = {"level": "low", "reason": "O trecho de fala não tem bordas seguras calculadas."}
+        elif end is None:
+            confidence = {"level": "low", "reason": "O fim da possível nota de edição não foi localizado."}
+        elif corroborates_scene(evidence, anchor):
+            confidence = {"level": "medium",
+                          "reason": "Há indícios sonoros próximos à mudança visual. A passagem requer revisão."}
+        else:
+            confidence = {"level": "low",
+                          "reason": "As observações localizam o trecho para revisão editorial."}
+        candidate = {"type": kind, "source": source["file"], "source_sha256": source.get("sha256"),
+                     "source_interval": {"start": start, "end": end}, "evidence": evidence,
+                     "editorial_reason": EDITORIAL_REASONS[kind], "confidence": confidence,
+                     "human_review": review, "suggested_interval": bounds}
+        if anchor is not None:
+            candidate["anchor_time"] = anchor
+        yield candidate
+
+
 def analyze(source, fps, pause_seconds, suggest_opening=False):
-    transcript = source["transcription"]
-    words = sorted(transcript["words"], key=lambda word: (word["start"], word["end"]))
+    transcript = source.get("transcription") or {}
+    words = sorted(transcript.get("words") or [], key=lambda word: (word["start"], word["end"]))
     items = []
     findings = list(edit_notes(words))
     for group in phrases(words):
@@ -131,19 +309,25 @@ def analyze(source, fps, pause_seconds, suggest_opening=False):
                                  "preferred_phrase_id": preferred, "review": True})
         previous, cue = item, None
 
-    audio = source["audio"] or {}
+    audio = source.get("audio") or {}
+    silences = [(index, item) for index, item in enumerate(audio.get("silences") or [])
+                if isinstance(item, dict) and finite_number(item.get("start"))
+                and finite_number(item.get("end")) and 0 <= item["start"] < item["end"]]
+    peaks = [(index, item) for index, item in enumerate(audio.get("peaks_0_5s") or [])
+             if isinstance(item, dict) and finite_number(item.get("start")) and item["start"] >= 0
+             and "peak_dbfs" in item and (item["peak_dbfs"] is None or finite_number(item["peak_dbfs"]))]
     for left, right in pairwise(items):
         start, end = left["end"], right["start"]
         if end - start >= pause_seconds:
             confirmed = any(min(end, silence["end"]) - max(start, silence["start"]) >= pause_seconds
-                            for silence in audio.get("silences", []))
+                            for _, silence in silences)
             findings.append({"type": "pausa_longa" if confirmed else "lacuna_entre_frases",
                              "start": start, "end": end, "review": True})
 
     word_index = 0
-    for peak in sorted(audio.get("peaks_0_5s", []), key=lambda peak: peak["start"]):
+    for _, peak in sorted(peaks, key=lambda entry: entry[1]["start"]):
         start = peak["start"]
-        end = min(start + .5, audio["duration"])
+        end = min(start + .5, audio.get("duration") or source["video"]["duration"])
         while word_index < len(words) and words[word_index]["end"] <= start:
             word_index += 1
         covered = word_index < len(words) and words[word_index]["start"] < end
@@ -157,5 +341,6 @@ def analyze(source, fps, pause_seconds, suggest_opening=False):
                           and len(tokens(item["text"])) >= 5), None)
         if candidate:
             findings.append({"type": "avaliar_abertura", "phrase_id": candidate["id"], "review": True})
-    return {"source": source["file"], "transcription_status": transcript["status"],
-            "phrases": items, "findings": findings}
+    return {"source": source["file"], "transcription_status": transcript.get("status", "unavailable"),
+            "phrases": items, "findings": findings,
+            "candidates": list(cut_candidates(source, items, findings, pause_seconds, silences, peaks))}

@@ -20,7 +20,7 @@ As proporções aceitas são `9:16`, `16:9`, `1:1`, `4:5` e `custom`. Omita `max
 
 ## Intenção de edição
 
-Antes de montar ou revisar um plano com fala, consulte a decupagem das fontes já ingeridas.
+Antes de selecionar tomadas ou revisar uma emenda, consulte a decupagem das fontes já ingeridas.
 
 ```text
 python app.py --project p decupagem --fps 30000/1001
@@ -40,6 +40,10 @@ informados no relatório. Sem `--fps`, vale o FPS do plano vigente ou o FPS méd
 antes do primeiro plano. Em uma montagem com várias fontes, passe o FPS comum da saída.
 Confirme as emendas ouvindo a mídia. Leve as decisões escolhidas ao draft ou às operações de
 `revise` por versão-base. Consultar a decupagem preserva o plano, as correções manuais e os gates.
+
+O campo `candidates` reúne os trechos para revisão. Cada item registra o original, o intervalo em segundos da fonte, as observações com referências, o motivo editorial, a confiança qualitativa e o que deve ser conferido ouvindo e vendo a passagem. `source_interval` delimita a região observada e pode ter fim indeterminado em notas faladas incompletas. Use `suggested_interval` somente quando houver bordas de fala calculadas na grade de saída. Confira essas bordas no contexto da montagem antes de aplicá-las.
+
+As observações reutilizam o que já foi coletado. As referências a frames apontam para JPEGs da ingestão e os tempos próximos de uma borda servem para orientar a inspeção. Uma mudança de cena ou amostra de movimento precisa ser conferida no original. O relatório é calculado na consulta e os candidatos entram no plano somente pela seleção no draft ou pela revisão existente.
 
 ```json
 {
